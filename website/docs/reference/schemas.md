@@ -23,8 +23,15 @@ handled) and maps it to a Connect Struct schema:
 | `bytes` / `fixed` | `BYTES` |
 | `array` / `map` | `ARRAY` / `MAP` |
 
-CDC date/datetime fields are epoch-milliseconds `INT64` on the wire already. All value
-fields are optional because CDC UPDATE events carry only changed fields.
+CDC date, datetime and time fields are `INT64` on the wire already: dates and datetimes as
+epoch milliseconds (dates at midnight UTC), time-only fields as milliseconds since midnight.
+All value fields are optional because CDC UPDATE events carry only changed fields.
+
+With `sf.full.record.on.update=true`, the fields an UPDATE event leaves out are filled from
+the record fetched over REST, which returns temporal values as ISO-8601 text. They are
+converted to the same units as the change event, so a field has one representation whatever
+its source. A value that cannot be converted leaves that field as the event had it (usually
+null) and logs a `WARN` naming the field and record Id; the record is still delivered.
 
 ## Bulk / polling records (describe-derived)
 
