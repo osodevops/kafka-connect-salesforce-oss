@@ -11,6 +11,10 @@ on:
       tag_name:
         description: 'Git tag (defaults to v<version>)'
         required: false
+      publish_to_central:
+        description: 'Deploy the libraries to Maven Central (untick to only attach the plugin ZIPs)'
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       version:
@@ -19,6 +23,9 @@ on:
       tag_name:
         type: string
         required: false
+      publish_to_central:
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -32,6 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Validate the tagged commit, not whatever main has moved on to.
+          ref: ${{ inputs.tag_name || github.event.release.tag_name || format('v{0}', inputs.version) }}
           fetch-depth: 0
 
       - name: Resolve version
@@ -66,8 +75,36 @@ jobs:
       - name: Build and test
         run: mvn clean verify --batch-mode --no-transfer-progress
 
+  # The plugin ZIPs ship on the GitHub release only. They are built from the tag in their own
+  # job so a Maven Central outage or quota block never holds back the connector downloads.
+  plugins:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag_name }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: maven
+
+      - name: Build connector plugin ZIPs
+        run: mvn clean package --batch-mode --no-transfer-progress -DskipTests
+
+      - name: Attach connector plugin ZIPs to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.tag_name }}
+          files: |
+            **/target/*-kafka-connect-plugin.zip
+
   publish:
     needs: validate
+    if: ${{ inputs.publish_to_central != false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,16 +128,12 @@ jobs:
           MAVEN_USERNAME: ${{ secrets.CENTRAL_USERNAME || secrets.OSSRH_USERNAME }}
           MAVEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN || secrets.OSSRH_TOKEN }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        # assembly.attach=false keeps the plugin ZIPs (about 92 MB per release) out of the Central
+        # bundle even for tags cut before the POM stopped attaching them.
         run: |
           mvn clean deploy \
             --batch-mode \
             --no-transfer-progress \
             -Prelease \
-            -DskipTests
-
-      - name: Attach connector plugin ZIPs to the GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.validate.outputs.tag_name }}
-          files: |
-            **/target/*-kafka-connect-plugin.zip
+            -DskipTests \
+            -Dassembly.attach=false
