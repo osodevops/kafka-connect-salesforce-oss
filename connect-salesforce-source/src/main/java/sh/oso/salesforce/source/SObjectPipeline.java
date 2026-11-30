@@ -266,8 +266,9 @@ final class SObjectPipeline implements SourcePipeline {
             return event;
         }
         governor.acquire(RateGovernor.DAILY_API_REQUESTS);
-        return rest.retrieve(apiName, recordIds.get(0).toString(), null)
-                .map(json -> mergePostImage(event, json))
+        String recordId = recordIds.get(0).toString();
+        return rest.retrieve(apiName, recordId, null)
+                .map(json -> mergePostImage(event, recordId, json))
                 .orElse(event);
     }
 
@@ -279,9 +280,10 @@ final class SObjectPipeline implements SourcePipeline {
      * {@code 09:30:00.000Z}). They are converted the same way as snapshot and gap-recovery rows
      * ({@link CsvValueConverter}): epoch millis, dates at midnight UTC, time-only fields as millis
      * since midnight. A value that cannot be converted leaves that one field as the change event
-     * had it, so a single field can never fail the task.</p>
+     * had it, so a single field can never fail the task. The warning names the field and the
+     * record Id so the record can be found, but never the value, which is record data.</p>
      */
-    private DecodedEvent mergePostImage(DecodedEvent event, JsonNode json) {
+    private DecodedEvent mergePostImage(DecodedEvent event, String recordId, JsonNode json) {
         GenericRecord payload = event.payload();
         for (org.apache.avro.Schema.Field field : payload.getSchema().getFields()) {
             if (ChangeEventUtils.HEADER_FIELD.equals(field.name()) || payload.get(field.name()) != null) {
@@ -307,8 +309,9 @@ final class SObjectPipeline implements SourcePipeline {
                 }
             } catch (RuntimeException e) {
                 // Never log the value: it is record data.
-                LOG.warn("Could not convert field {} of {} from the full record ({}); keeping the change "
-                        + "event's value for that field", field.name(), sobject, e.getClass().getSimpleName());
+                LOG.warn("Could not convert field {} of {} record {} from the full record ({}); keeping the "
+                        + "change event's value for that field", field.name(), sobject, recordId,
+                        e.getClass().getSimpleName());
             }
         }
         return event;

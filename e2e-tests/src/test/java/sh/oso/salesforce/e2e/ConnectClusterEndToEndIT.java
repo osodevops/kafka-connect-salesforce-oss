@@ -350,6 +350,121 @@ class ConnectClusterEndToEndIT {
         }
     }
 
+    /**
+     * Issue #56 on a real Connect worker: with {@code sf.full.record.on.update=true}, an UPDATE on
+     * a custom object with Time, Date and Datetime fields used to kill the task (and every other
+     * SObject it served) because the REST post-image returns those fields as text. They must land
+     * in Kafka in the change event's units, a value that cannot be converted must not fail the
+     * task, the other SObject keeps streaming, and a restart does not replay into a failure.
+     */
+    @Test
+    void fullRecordUpdateWithTimeFieldsKeepsTheTaskRunning() throws Exception {
+        String name = "salesforce-temporal-source";
+        String channel = "/data/Example__ChangeEvent";
+        String otherChannel = "/data/Widget__ChangeEvent";
+        Schema exampleSchema = temporalChangeEventSchema();
+        pubsub.createTopic(channel, exampleSchema);
+        pubsub.createTopic(otherChannel, cdcSchema);
+        sf.stubDescribe("Example__c", TestSchemas.accountDescribeJson());
+        sf.stubDescribe("Widget__c", TestSchemas.accountDescribeJson());
+        stubFullRecord("Example__c", "a00GOOD", """
+                {"Id":"a00GOOD","Name":"Renamed","Start_Time__c":"14:00:00.000Z","End_Time__c":"23:00:00.000Z",
+                 "Due_Date__c":"2024-01-31","Approved_At__c":"2024-01-31T09:30:00.000+0000"}""");
+        stubFullRecord("Example__c", "a00BAD", """
+                {"Id":"a00BAD","Name":"Bad","Start_Time__c":"25:99:00.000Z","End_Time__c":"18:55:00.000Z"}""");
+
+        // The CREATE carries every field in the event, as Salesforce sends it.
+        var create = TestSchemas.accountChangeEvent(exampleSchema, "CREATE", "a00GOOD", 1_000, "Example");
+        create.put("Start_Time__c", 50_400_000L);
+        pubsub.publishEvent(channel, create);
+
+        registerConnector(name, Map.ofEntries(
+                Map.entry("connector.class", "sh.oso.salesforce.source.SalesforceSourceConnector"),
+                Map.entry("tasks.max", "1"),
+                Map.entry("sf.auth.grant.type", "client_credentials"),
+                Map.entry("sf.instance.url", "http://" + HOST_ALIAS + ":" + sf.port()),
+                Map.entry("sf.consumer.key", "k"),
+                Map.entry("sf.consumer.secret", "s"),
+                Map.entry("sf.token.endpoint",
+                        "http://" + HOST_ALIAS + ":" + sf.port() + "/services/oauth2/token"),
+                Map.entry("sf.pubsub.endpoint", HOST_ALIAS + ":" + pubsub.endpoint().split(":")[1]),
+                Map.entry("sf.pubsub.plaintext", "true"),
+                Map.entry("sf.sobjects", "Example__c,Widget__c"),
+                Map.entry("sf.topic.prefix", "temporal"),
+                Map.entry("sf.snapshot.enabled", "false"),
+                Map.entry("sf.event.start", "all"),
+                Map.entry("sf.full.record.on.update", "true")));
+        awaitConnectorRunning(name);
+
+        try (KafkaConsumer<String, String> example = consumer("temporal.Example__c");
+             KafkaConsumer<String, String> widget = consumer("temporal.Widget__c")) {
+            assertThat(awaitRecords(example, 1)).extracting(ConsumerRecord::key).containsExactly("a00GOOD");
+
+            // The repro from the issue: update the record, the Time fields come from REST.
+            pubsub.publishEvent(channel, TestSchemas.accountChangeEvent(exampleSchema, "UPDATE", "a00GOOD", 2_000, null));
+            JsonNode updated = MAPPER.readTree(awaitRecords(example, 1).get(0).value());
+            assertThat(updated.path("_EventType").asText()).isEqualTo("updated");
+            assertThat(updated.path("Name").asText()).isEqualTo("Renamed");
+            assertThat(updated.path("Start_Time__c").asLong()).isEqualTo(50_400_000L);  // same unit as the event
+            assertThat(updated.path("End_Time__c").asLong()).isEqualTo(82_800_000L);
+            assertThat(updated.path("Due_Date__c").asLong()).isEqualTo(1_706_659_200_000L);
+            assertThat(updated.path("Approved_At__c").asLong()).isEqualTo(1_706_693_400_000L);
+            awaitConnectorRunning(name);
+
+            // A value that cannot be converted: delivered, that field as the event had it.
+            pubsub.publishEvent(channel, TestSchemas.accountChangeEvent(exampleSchema, "UPDATE", "a00BAD", 3_000, null));
+            JsonNode bad = MAPPER.readTree(awaitRecords(example, 1).get(0).value());
+            assertThat(bad.path("Start_Time__c").isNull()).isTrue();
+            assertThat(bad.path("End_Time__c").asLong()).isEqualTo(68_100_000L);
+            awaitConnectorRunning(name);
+
+            // The other SObject on the same task keeps streaming.
+            pubsub.publishEvent(otherChannel, TestSchemas.accountChangeEvent(cdcSchema, "CREATE", "a01W", 4_000, "Widget"));
+            assertThat(awaitRecords(widget, 1)).extracting(ConsumerRecord::key).containsExactly("a01W");
+
+            // A restart resumes cleanly instead of replaying into the same failure. Wait for the
+            // worker to store the position past the bad event first (delivery is at-least-once).
+            await().atMost(Duration.ofMinutes(1)).untilAsserted(() -> {
+                HttpResponse<String> response = http.send(HttpRequest.newBuilder(
+                                URI.create(connectUrl + "/connectors/" + name + "/offsets")).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                boolean stored = false;
+                for (JsonNode entry : MAPPER.readTree(response.body()).path("offsets")) {
+                    stored |= entry.path("partition").path("sobject").asText().equals("Example__c")
+                            && entry.path("offset").path("commitTimestamp").asLong() >= 3_000;
+                }
+                assertThat(stored).isTrue();
+            });
+            restartConnector(name);
+            awaitConnectorRunning(name);
+            pubsub.publishEvent(channel, TestSchemas.accountChangeEvent(exampleSchema, "UPDATE", "a00GOOD", 5_000, null));
+            List<ConsumerRecord<String, String>> afterRestart = awaitRecords(example, 1);
+            afterRestart.addAll(drain(example, Duration.ofSeconds(3)));
+            assertThat(afterRestart).extracting(ConsumerRecord::key).containsExactly("a00GOOD");
+            awaitConnectorRunning(name);
+        }
+    }
+
+    /** The trimmed Account change event plus a custom object's Time, Date and Datetime fields. */
+    private static Schema temporalChangeEventSchema() {
+        List<Schema.Field> fields = new ArrayList<>();
+        for (Schema.Field field : cdcSchema.getFields()) {
+            fields.add(new Schema.Field(field, field.schema()));
+        }
+        Schema optionalLong = org.apache.avro.SchemaBuilder.unionOf().nullType().and().longType().endUnion();
+        for (String field : List.of("Start_Time__c", "End_Time__c", "Due_Date__c", "Approved_At__c")) {
+            fields.add(new Schema.Field(field, optionalLong, null, Schema.Field.NULL_DEFAULT_VALUE));
+        }
+        return Schema.createRecord("Example__ChangeEvent", null, "com.sforce.eventbus", false, fields);
+    }
+
+    private static void stubFullRecord(String sobject, String id, String json) {
+        sf.wireMock().stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(
+                        com.github.tomakehurst.wiremock.client.WireMock.urlPathMatching(
+                                "/services/data/v[^/]+/sobjects/" + sobject + "/" + id))
+                .willReturn(com.github.tomakehurst.wiremock.client.WireMock.okJson(json)));
+    }
+
     @Test
     void sinkConnectorWritesKafkaRecordsToFakeSalesforceViaBulk() throws Exception {
         registerConnector("salesforce-sink", Map.ofEntries(

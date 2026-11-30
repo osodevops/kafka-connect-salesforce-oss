@@ -1,12 +1,18 @@
 package sh.oso.salesforce.source;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaBuilder;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.connect.data.Struct;
 import org.apache.kafka.connect.source.SourceRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import sh.oso.salesforce.testing.FakePubSubServer;
 import sh.oso.salesforce.testing.MockSalesforceServer;
 import sh.oso.salesforce.testing.TestSchemas;
@@ -79,6 +85,13 @@ class FullRecordTemporalFieldsTest {
         pubsub.publishEvent(CHANNEL, TestSchemas.accountChangeEvent(schema, "UPDATE", id, commitTimestamp, "Example"));
     }
 
+    private ListAppender<ILoggingEvent> capturePipelineLogs() {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        ((Logger) LoggerFactory.getLogger(SObjectPipeline.class)).addAppender(appender);
+        return appender;
+    }
+
     private void startStreaming() throws Exception {
         harness.start();
         harness.poll(); // establishes the LATEST subscription
@@ -115,6 +128,7 @@ class FullRecordTemporalFieldsTest {
         stubFullRecord("a00C", """
                 {"Id":"a00C","Name":"Example","Start_Time__c":"23:00:00.000Z"}
                 """);
+        ListAppender<ILoggingEvent> logs = capturePipelineLogs();
         startStreaming();
 
         publishUpdate("a00B", 5000);
@@ -125,9 +139,58 @@ class FullRecordTemporalFieldsTest {
         assertThat(value.get("Start_Time__c")).isNull();                       // as the event had it
         assertThat(value.getInt64("End_Time__c")).isEqualTo(68_100_000L);      // other fields still filled
 
+        // The warning lets an operator find the record, but never carries the value (record data).
+        assertThat(logs.list)
+                .filteredOn(e -> e.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .singleElement()
+                .satisfies(message -> assertThat(message)
+                        .contains("Start_Time__c", API_NAME, "a00B")
+                        .doesNotContain("25:99"));
+
         publishUpdate("a00C", 6000);
         List<SourceRecord> next = harness.pollUntil(1, 5000);
         assertThat(next).extracting(SourceRecord::key).containsExactly("a00C");
         assertThat(((Struct) next.get(0).value()).getInt64("Start_Time__c")).isEqualTo(82_800_000L);
+    }
+
+    @Test
+    void boundaryValuesConvertExactly() throws Exception {
+        stubFullRecord("a00D", """
+                {"Id":"a00D","Name":"Example",
+                 "Start_Time__c":"00:00:00.000Z","End_Time__c":"23:59:59.999Z",
+                 "Due_Date__c":"1969-12-31","Approved_At__c":"2024-01-31T09:30:00.000+0100"}
+                """);
+        startStreaming();
+
+        publishUpdate("a00D", 5000);
+        List<SourceRecord> records = harness.pollUntil(1, 5000);
+
+        assertThat(records).hasSize(1);
+        Struct value = (Struct) records.get(0).value();
+        assertThat(value.getInt64("Start_Time__c")).isZero();                     // midnight is a value, not missing
+        assertThat(value.getInt64("End_Time__c")).isEqualTo(86_399_999L);         // last millisecond of the day
+        assertThat(value.getInt64("Due_Date__c")).isEqualTo(-86_400_000L);        // before the epoch
+        assertThat(value.getInt64("Approved_At__c")).isEqualTo(1_706_689_800_000L); // offset applied (08:30Z)
+    }
+
+    @Test
+    void timeValueCarriedByTheEventIsNotReplacedByThePostImage() throws Exception {
+        // The UPDATE changed Start_Time__c to 14:00; REST returns a different value (a later edit).
+        stubFullRecord("a00E", """
+                {"Id":"a00E","Name":"Example",
+                 "Start_Time__c":"23:00:00.000Z","End_Time__c":"18:55:00.000Z"}
+                """);
+        startStreaming();
+
+        GenericRecord event = TestSchemas.accountChangeEvent(schema, "UPDATE", "a00E", 5000, "Example");
+        event.put("Start_Time__c", 50_400_000L);
+        pubsub.publishEvent(CHANNEL, event);
+        List<SourceRecord> records = harness.pollUntil(1, 5000);
+
+        assertThat(records).hasSize(1);
+        Struct value = (Struct) records.get(0).value();
+        assertThat(value.getInt64("Start_Time__c")).isEqualTo(50_400_000L);       // the event's own value wins
+        assertThat(value.getInt64("End_Time__c")).isEqualTo(68_100_000L);         // missing field filled from REST
     }
 }
