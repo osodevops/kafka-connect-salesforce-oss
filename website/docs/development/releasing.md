@@ -13,11 +13,20 @@ Releases are fully automated:
    release PR with the version bump and `CHANGELOG.md`.
 2. **Merging the release PR** creates the `vX.Y.Z` tag and GitHub Release.
 3. The **release workflow** then:
-   - validates that the checked-in POM version matches the tag (refusing `-SNAPSHOT`),
+   - validates that the tagged POM version matches the tag (refusing `-SNAPSHOT`),
    - builds and tests everything,
-   - deploys all published modules to **Maven Central** (Sonatype Central Portal,
-     `sh.oso` namespace) — signed, with sources and javadoc,
-   - attaches the four connector plugin ZIPs to the GitHub Release.
+   - attaches the four connector plugin ZIPs to the GitHub Release (a separate job, so the
+     downloads never wait on Maven Central),
+   - deploys the library modules to **Maven Central** (Sonatype Central Portal,
+     `sh.oso` namespace), signed, with sources and javadoc. The plugin ZIPs are not
+     deployed to Central; they ship on GitHub Releases only.
+
+## Re-running part of a release
+
+Run the **Release** workflow by hand (`workflow_dispatch`) with the version, for example
+`0.3.0`. It validates and builds the tagged commit. Untick `publish_to_central` to only
+(re)attach the plugin ZIPs, for example when Maven Central is unavailable; run it again with
+the box ticked once Central is back. Re-attaching replaces the ZIPs already on the release.
 
 ## Required repository secrets
 
