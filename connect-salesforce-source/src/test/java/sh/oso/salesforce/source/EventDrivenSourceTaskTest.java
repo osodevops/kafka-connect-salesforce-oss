@@ -65,6 +65,9 @@ class EventDrivenSourceTaskTest {
         assertThat(value.getString("_ObjectType")).isEqualTo("Account");
         assertThat(record.headers().lastWithName("sf.change.type").value()).isEqualTo("CREATE");
         assertThat(record.headers().lastWithName("sf.entity").value()).isEqualTo("Account");
+        assertThat(record.headers().lastWithName("sf.commit.user").value()).isEqualTo("005xx000001X8UzAAK");
+        assertThat(record.headers().lastWithName("sf.change.origin").value())
+                .isEqualTo("com/salesforce/api/soap/60.0;client=test");
         assertThat(record.sourceOffset()).containsKey("replayId");
     }
 

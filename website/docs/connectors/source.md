@@ -44,7 +44,17 @@ together are rejected.
   Confluent's connectors and with the [SObject sink](sobject-sink.md).
 - **Headers** (event-driven mode): `sf.change.type`, `sf.entity`, `sf.commit.timestamp`,
   `sf.commit.number`, `sf.transaction.key`, `sf.changed.fields`, `sf.nulled.fields`
-  (CDC bitmap fields decoded to field names).
+  (CDC bitmap fields decoded to field names), `sf.commit.user` and `sf.change.origin`.
+  - `sf.commit.user` is the Id of the user who committed the transaction (`commitUser`).
+  - `sf.change.origin` is where the change came from (`changeOrigin`), for example
+    `com/salesforce/api/rest/62.0;client=my-sync` when the writer sends the
+    `Sforce-Call-Options: client=my-sync` request header. It can be empty.
+  - Together they help a bidirectional sync tell its own writes from other users' changes.
+    Flows, triggers and other automation that run in the same transaction as a write
+    carry the same `commitUser` and `changeOrigin`, so a matching value does not prove
+    that every changed field came from that writer; use `sf.changed.fields` to check.
+  - Records from a snapshot, polling, resync or gap recovery are not built from a change
+    event and carry no `sf.*` headers.
 - With `sf.emit.tombstone.on.delete=true`, every DELETE additionally emits a tombstone
   (null-value) record for log-compacted topics.
 

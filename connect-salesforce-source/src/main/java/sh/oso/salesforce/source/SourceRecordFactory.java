@@ -126,6 +126,8 @@ final class SourceRecordFactory {
                 event.payload().getSchema(), (List<?>) header.get("nulledFields"));
         headers.addString("sf.changed.fields", String.join(",", changed));
         headers.addString("sf.nulled.fields", String.join(",", nulled));
+        headers.addString("sf.commit.user", string(header.get("commitUser")));
+        headers.addString("sf.change.origin", string(header.get("changeOrigin")));
         return headers;
     }
 
