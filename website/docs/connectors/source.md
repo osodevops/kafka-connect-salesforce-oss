@@ -292,6 +292,7 @@ Every property with types, defaults, and valid values — generated from the con
 | `sf.poll.interval.ms` | int | `30000` | Polling interval (minimum 8700) |
 | `sf.result.max.rows` | int | `1000` | Bulk result rows fetched per request |
 | `sf.skip.epoch.conversion.fields` | list | — | Date/datetime fields to keep as ISO-8601 strings |
+| `sf.platform.event.preserve.required` | boolean | `false` | Platform events: keep fields the event schema declares non-null (such as `CreatedDate`, `CreatedById`) required instead of optional. Changes the registered schema for existing topics |
 | `sf.pubsub.batch.size` | int | `100` | Pub/Sub flow-control batch size (`num_requested`, max 100) |
 | `sf.request.max.retries.time.ms` | long | `30000` | Total retry-time budget for transient failures |
 

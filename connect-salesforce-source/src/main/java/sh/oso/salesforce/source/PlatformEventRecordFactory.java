@@ -26,12 +26,18 @@ final class PlatformEventRecordFactory {
     private final String eventName;
     private final String topic;
     private final Map<String, Object> partition;
+    private final boolean preserveRequired;
     /** Value schema per Pub/Sub schema ID: a changed event definition gets a new schema. */
     private final Map<String, Schema> schemaCache = new ConcurrentHashMap<>();
 
     PlatformEventRecordFactory(String eventName, String topic) {
+        this(eventName, topic, false);
+    }
+
+    PlatformEventRecordFactory(String eventName, String topic, boolean preserveRequired) {
         this.eventName = eventName;
         this.topic = topic;
+        this.preserveRequired = preserveRequired;
         this.partition = PlatformEventOffset.partition(eventName);
     }
 
@@ -59,7 +65,9 @@ final class PlatformEventRecordFactory {
         // Same name across schema versions, so Schema Registry sees an evolution, not a new subject.
         SchemaBuilder builder = SchemaBuilder.struct().name(eventName);
         for (org.apache.avro.Schema.Field field : avroSchema.getFields()) {
-            builder.field(field.name(), AvroToConnect.toOptionalConnectSchema(field.schema()));
+            builder.field(field.name(), preserveRequired
+                    ? AvroToConnect.toConnectSchema(field.schema())
+                    : AvroToConnect.toOptionalConnectSchema(field.schema()));
         }
         if (avroSchema.getField(REPLAY_ID_FIELD) == null) {
             builder.field(REPLAY_ID_FIELD, Schema.OPTIONAL_STRING_SCHEMA);

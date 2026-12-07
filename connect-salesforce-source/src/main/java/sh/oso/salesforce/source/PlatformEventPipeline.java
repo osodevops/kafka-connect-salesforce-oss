@@ -40,7 +40,8 @@ final class PlatformEventPipeline implements SourcePipeline {
                 "Check that " + eventName + " exists (API name, exact casing) and that the integration user "
                         + "has Read access to it",
                 config.getInt(SourceConfig.PUBSUB_BATCH_SIZE));
-        this.records = new PlatformEventRecordFactory(eventName, config.topicFor(eventName));
+        this.records = new PlatformEventRecordFactory(eventName, config.topicFor(eventName),
+                config.platformEventPreserveRequired());
         this.offset = PlatformEventOffset.fromMap(storedOffset);
         this.heartbeat = new Heartbeat(config, eventName, channel, PlatformEventOffset.partition(eventName));
         heartbeat.persisted(offset.replayId());

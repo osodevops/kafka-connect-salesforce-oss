@@ -46,6 +46,7 @@ public class SourceConfig extends AbstractConfig {
     public static final String POLL_INTERVAL_MS = "sf.poll.interval.ms";
     public static final String RESULT_MAX_ROWS = "sf.result.max.rows";
     public static final String SKIP_EPOCH_CONVERSION_FIELDS = "sf.skip.epoch.conversion.fields";
+    public static final String PLATFORM_EVENT_PRESERVE_REQUIRED = "sf.platform.event.preserve.required";
     public static final String RETRY_BUDGET_MS = "sf.request.max.retries.time.ms";
     public static final String PUBSUB_BATCH_SIZE = "sf.pubsub.batch.size";
 
@@ -134,6 +135,12 @@ public class SourceConfig extends AbstractConfig {
                         "Maximum Bulk result rows fetched per request.")
                 .define(SKIP_EPOCH_CONVERSION_FIELDS, Type.LIST, "", Importance.LOW,
                         "Date/datetime fields to keep as ISO-8601 strings instead of epoch millis.")
+                .define(PLATFORM_EVENT_PRESERVE_REQUIRED, Type.BOOLEAN, false, Importance.LOW,
+                        "Platform events: keep fields that the event's Avro schema declares as non-null "
+                                + "(such as CreatedDate and CreatedById) required in the Connect value schema. "
+                                + "Default false makes every field optional. Enabling it on an existing "
+                                + "topic changes the registered schema and may fail Schema Registry "
+                                + "compatibility checks.")
                 .define(RETRY_BUDGET_MS, Type.LONG, 30_000L, Importance.MEDIUM,
                         "Total time budget for retrying transient Salesforce failures.")
                 .define(PUBSUB_BATCH_SIZE, Type.INT, 100, ConfigDef.Range.between(1, 100), Importance.LOW,
@@ -287,6 +294,10 @@ public class SourceConfig extends AbstractConfig {
 
     public Set<String> skipEpochConversionFields() {
         return new HashSet<>(getList(SKIP_EPOCH_CONVERSION_FIELDS));
+    }
+
+    public boolean platformEventPreserveRequired() {
+        return getBoolean(PLATFORM_EVENT_PRESERVE_REQUIRED);
     }
 
     public String apiVersion() {
