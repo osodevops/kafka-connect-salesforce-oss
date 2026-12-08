@@ -47,6 +47,7 @@ public class SourceConfig extends AbstractConfig {
     public static final String RESULT_MAX_ROWS = "sf.result.max.rows";
     public static final String SKIP_EPOCH_CONVERSION_FIELDS = "sf.skip.epoch.conversion.fields";
     public static final String PLATFORM_EVENT_PRESERVE_REQUIRED = "sf.platform.event.preserve.required";
+    public static final String PLATFORM_EVENT_PRESERVE_NAMESPACE = "sf.platform.event.preserve.namespace";
     public static final String RETRY_BUDGET_MS = "sf.request.max.retries.time.ms";
     public static final String PUBSUB_BATCH_SIZE = "sf.pubsub.batch.size";
 
@@ -141,6 +142,11 @@ public class SourceConfig extends AbstractConfig {
                                 + "Default false makes every field optional. Enabling it on an existing "
                                 + "topic changes the registered schema and may fail Schema Registry "
                                 + "compatibility checks.")
+                .define(PLATFORM_EVENT_PRESERVE_NAMESPACE, Type.BOOLEAN, false, Importance.LOW,
+                        "Platform events: name the Connect value schema with Salesforce's original Avro "
+                                + "namespace (for example com.sforce.eventbus.Order_Shipped__e) instead of the "
+                                + "bare event API name. Enabling it on an existing topic changes the "
+                                + "registered schema name and may fail Schema Registry compatibility checks.")
                 .define(RETRY_BUDGET_MS, Type.LONG, 30_000L, Importance.MEDIUM,
                         "Total time budget for retrying transient Salesforce failures.")
                 .define(PUBSUB_BATCH_SIZE, Type.INT, 100, ConfigDef.Range.between(1, 100), Importance.LOW,
@@ -298,6 +304,10 @@ public class SourceConfig extends AbstractConfig {
 
     public boolean platformEventPreserveRequired() {
         return getBoolean(PLATFORM_EVENT_PRESERVE_REQUIRED);
+    }
+
+    public boolean platformEventPreserveNamespace() {
+        return getBoolean(PLATFORM_EVENT_PRESERVE_NAMESPACE);
     }
 
     public String apiVersion() {

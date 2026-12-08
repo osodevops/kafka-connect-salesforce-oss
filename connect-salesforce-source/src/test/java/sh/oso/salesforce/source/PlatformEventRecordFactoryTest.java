@@ -75,6 +75,23 @@ class PlatformEventRecordFactoryTest {
     }
 
     @Test
+    void preservesSalesforceNamespaceOnlyWhenEnabled() {
+        Schema schema = SchemaBuilder.record(EVENT).namespace("com.sforce.eventbus").fields()
+                .name("CreatedDate").type().longType().noDefault()
+                .endRecord();
+        GenericRecord payload = new GenericData.Record(schema);
+        payload.put("CreatedDate", 1L);
+
+        assertThat(factory.fromEvent(event("s10", payload, 1), Map.of()).valueSchema().name())
+                .isEqualTo(EVENT);
+
+        PlatformEventRecordFactory preserving =
+                new PlatformEventRecordFactory(EVENT, "salesforce." + EVENT, false, true);
+        assertThat(preserving.fromEvent(event("s10", payload, 1), Map.of()).valueSchema().name())
+                .isEqualTo("com.sforce.eventbus." + EVENT);
+    }
+
+    @Test
     void doesNotDuplicateReplayIdOrEventUuidCarriedInThePayload() {
         Schema schema = SchemaBuilder.record(EVENT).namespace("com.sforce.eventbus").fields()
                 .name("CreatedDate").type().longType().noDefault()

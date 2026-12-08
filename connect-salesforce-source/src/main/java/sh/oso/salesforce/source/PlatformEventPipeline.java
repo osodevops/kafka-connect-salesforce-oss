@@ -41,7 +41,7 @@ final class PlatformEventPipeline implements SourcePipeline {
                         + "has Read access to it",
                 config.getInt(SourceConfig.PUBSUB_BATCH_SIZE));
         this.records = new PlatformEventRecordFactory(eventName, config.topicFor(eventName),
-                config.platformEventPreserveRequired());
+                config.platformEventPreserveRequired(), config.platformEventPreserveNamespace());
         this.offset = PlatformEventOffset.fromMap(storedOffset);
         this.heartbeat = new Heartbeat(config, eventName, channel, PlatformEventOffset.partition(eventName));
         heartbeat.persisted(offset.replayId());
