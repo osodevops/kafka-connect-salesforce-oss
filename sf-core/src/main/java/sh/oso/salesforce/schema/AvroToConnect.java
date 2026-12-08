@@ -30,7 +30,8 @@ public final class AvroToConnect {
 
     /**
      * Like {@link #toConnectSchema(org.apache.avro.Schema)} but always optional: event payloads
-     * may omit any field (CDC sends only changed fields; platform event fields are optional).
+     * may omit any field (CDC sends only changed fields; platform events use this by default,
+     * or {@link #toConnectSchema} when required fields are preserved).
      */
     public static Schema toOptionalConnectSchema(org.apache.avro.Schema avro) {
         if (avro.getType() == org.apache.avro.Schema.Type.UNION) {

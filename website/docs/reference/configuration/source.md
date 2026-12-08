@@ -266,6 +266,14 @@ Date/datetime fields to keep as ISO-8601 strings instead of epoch millis.
 - **Default:** "" (empty)
 - **Importance:** low
 
+### `sf.platform.event.preserve.required`
+
+Platform events: keep fields that the event's Avro schema declares as non-null (such as CreatedDate and CreatedById) required in the Connect value schema. Default false makes every field optional. Enabling it on an existing topic changes the registered schema and may fail Schema Registry compatibility checks.
+
+- **Type:** boolean
+- **Default:** `false`
+- **Importance:** low
+
 ### `sf.pubsub.batch.size`
 
 Pub/Sub Subscribe flow-control batch size (num_requested).

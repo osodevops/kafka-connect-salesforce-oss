@@ -26,12 +26,25 @@ final class PlatformEventRecordFactory {
     private final String eventName;
     private final String topic;
     private final Map<String, Object> partition;
+    private final boolean preserveRequired;
+    private final boolean preserveNamespace;
     /** Value schema per Pub/Sub schema ID: a changed event definition gets a new schema. */
     private final Map<String, Schema> schemaCache = new ConcurrentHashMap<>();
 
     PlatformEventRecordFactory(String eventName, String topic) {
+        this(eventName, topic, false);
+    }
+
+    PlatformEventRecordFactory(String eventName, String topic, boolean preserveRequired) {
+        this(eventName, topic, preserveRequired, false);
+    }
+
+    PlatformEventRecordFactory(String eventName, String topic, boolean preserveRequired,
+                               boolean preserveNamespace) {
         this.eventName = eventName;
         this.topic = topic;
+        this.preserveRequired = preserveRequired;
+        this.preserveNamespace = preserveNamespace;
         this.partition = PlatformEventOffset.partition(eventName);
     }
 
@@ -57,9 +70,14 @@ final class PlatformEventRecordFactory {
 
     private Schema buildValueSchema(org.apache.avro.Schema avroSchema) {
         // Same name across schema versions, so Schema Registry sees an evolution, not a new subject.
-        SchemaBuilder builder = SchemaBuilder.struct().name(eventName);
+        // Salesforce's Avro namespace (e.g. com.sforce.eventbus) is kept only when asked for.
+        String schemaName = preserveNamespace && avroSchema.getNamespace() != null
+                ? avroSchema.getFullName() : eventName;
+        SchemaBuilder builder = SchemaBuilder.struct().name(schemaName);
         for (org.apache.avro.Schema.Field field : avroSchema.getFields()) {
-            builder.field(field.name(), AvroToConnect.toOptionalConnectSchema(field.schema()));
+            builder.field(field.name(), preserveRequired
+                    ? AvroToConnect.toConnectSchema(field.schema())
+                    : AvroToConnect.toOptionalConnectSchema(field.schema()));
         }
         if (avroSchema.getField(REPLAY_ID_FIELD) == null) {
             builder.field(REPLAY_ID_FIELD, Schema.OPTIONAL_STRING_SCHEMA);

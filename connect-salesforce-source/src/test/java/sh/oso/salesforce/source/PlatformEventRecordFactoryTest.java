@@ -51,6 +51,47 @@ class PlatformEventRecordFactoryTest {
     }
 
     @Test
+    void preservesAvroNullabilityOnlyWhenEnabled() {
+        Schema schema = SchemaBuilder.record(EVENT).namespace("com.sforce.eventbus").fields()
+                .name("CreatedDate").type().longType().noDefault()
+                .name("CreatedById").type().stringType().noDefault()
+                .name("Payload__c").type().unionOf().nullType().and().stringType().endUnion().nullDefault()
+                .endRecord();
+        GenericRecord payload = new GenericData.Record(schema);
+        payload.put("CreatedDate", 1L);
+        payload.put("CreatedById", "005xx000001X8UzAAK");
+
+        Struct byDefault = (Struct) factory.fromEvent(event("s8", payload, 1), Map.of()).value();
+        assertThat(byDefault.schema().field("CreatedDate").schema().isOptional()).isTrue();
+        assertThat(byDefault.schema().field("CreatedById").schema().isOptional()).isTrue();
+
+        PlatformEventRecordFactory preserving =
+                new PlatformEventRecordFactory(EVENT, "salesforce." + EVENT, true);
+        Struct value = (Struct) preserving.fromEvent(event("s8", payload, 1), Map.of()).value();
+        assertThat(value.schema().field("CreatedDate").schema().isOptional()).isFalse();
+        assertThat(value.schema().field("CreatedById").schema().isOptional()).isFalse();
+        assertThat(value.schema().field("Payload__c").schema().isOptional()).isTrue();
+        assertThat(value.schema().field("ReplayId").schema().isOptional()).isTrue();
+    }
+
+    @Test
+    void preservesSalesforceNamespaceOnlyWhenEnabled() {
+        Schema schema = SchemaBuilder.record(EVENT).namespace("com.sforce.eventbus").fields()
+                .name("CreatedDate").type().longType().noDefault()
+                .endRecord();
+        GenericRecord payload = new GenericData.Record(schema);
+        payload.put("CreatedDate", 1L);
+
+        assertThat(factory.fromEvent(event("s10", payload, 1), Map.of()).valueSchema().name())
+                .isEqualTo(EVENT);
+
+        PlatformEventRecordFactory preserving =
+                new PlatformEventRecordFactory(EVENT, "salesforce." + EVENT, false, true);
+        assertThat(preserving.fromEvent(event("s10", payload, 1), Map.of()).valueSchema().name())
+                .isEqualTo("com.sforce.eventbus." + EVENT);
+    }
+
+    @Test
     void doesNotDuplicateReplayIdOrEventUuidCarriedInThePayload() {
         Schema schema = SchemaBuilder.record(EVENT).namespace("com.sforce.eventbus").fields()
                 .name("CreatedDate").type().longType().noDefault()
